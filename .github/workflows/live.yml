@@ -1,0 +1,102 @@
+name: live
+
+# Live tests run real harnesses against real models and cost money, so they
+# start only by hand, and mostly on the machine of a maintainer: make test-live.
+# Here a test that needs a key skips itself when there is none; the others run
+# on the free model of opencode or on a stand-in. Records come back as an
+# artifact; a human reviews them and commits what is worth keeping.
+on:
+  workflow_dispatch:
+    inputs:
+      harness:
+        description: Harness to test
+        type: choice
+        options: [all, claude, codex, opencode]
+        default: all
+      version:
+        description: Harness version from npm — latest or a number (a number needs one harness)
+        type: string
+        default: latest
+      record:
+        description: Record the harness outputs into testdata
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: live
+
+jobs:
+  live:
+    name: live
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # A key, if there is one, is a secret of this environment, not of the
+    # repository: give it required reviewers then, to approve each run before
+    # the job sees it.
+    environment: live
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: install tmux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+
+      # Inputs reach the shell through env, never spliced into the script.
+      - name: install harnesses
+        env:
+          HARNESS: ${{ inputs.harness }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          declare -A npm=([claude]=@anthropic-ai/claude-code [codex]=@openai/codex [opencode]=opencode-ai)
+          if [ "$HARNESS" = all ]; then
+            if [ "$VERSION" != latest ]; then
+              echo "::error::a version number needs one harness: the three are versioned apart"
+              exit 1
+            fi
+            set -- claude codex opencode
+          else
+            set -- "$HARNESS"
+          fi
+          for h in "$@"; do
+            npm install -g "${npm[$h]}@$VERSION"
+            "$h" --version
+          done
+
+      # The models default to cheap ones in internal/livetest; a repository
+      # variable overrides one. opencode runs a paid model by its key, so that
+      # its reported cost is checked for meaning.
+      - name: test-live
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }} # codex exec reads no OPENAI_API_KEY
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          AGENTKIT_CLAUDE_MODEL: ${{ vars.AGENTKIT_CLAUDE_MODEL }}
+          AGENTKIT_CODEX_MODEL: ${{ vars.AGENTKIT_CODEX_MODEL }}
+          AGENTKIT_OPENCODE_MODEL: ${{ vars.AGENTKIT_OPENCODE_MODEL }}
+          HARNESS: ${{ inputs.harness }}
+          RECORD: ${{ inputs.record && '1' || '' }}
+        run: |
+          if [ "$HARNESS" = all ]; then HARNESS=; fi
+          make test-live H="$HARNESS" RECORD="$RECORD"
+
+      # A failed run is the usual reason to record: a new release broke the
+      # parser, and its records are what the fix needs.
+      - name: upload records
+        if: ${{ !cancelled() && inputs.record }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: records
+          path: |
+            claude/claudetest/testdata
+            codex/codextest/testdata
+            opencode/opencodetest/testdata
+          if-no-files-found: ignore

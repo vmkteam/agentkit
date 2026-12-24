@@ -1,0 +1,64 @@
+name: test
+on:
+  push:
+    tags:
+      - v*
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.x', '1.27.x'] # the oldest go.mod allows, and the newest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ matrix.go }}
+
+      # Without tmux its tests skip themselves and say nothing.
+      - name: install tmux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+          tmux -V
+
+      - name: test
+        run: make test
+
+      # vet compiles the tests too: a call one system lacks breaks here.
+      - name: vet for other systems
+        run: |
+          GOOS=darwin go vet ./...
+          GOOS=windows go vet ./...
+
+      # Harness processes are real processes here: output is written from the
+      # goroutines of os/exec while the caller parses it, and a cancel races
+      # the exit. The race detector reads that code the way production runs it.
+      - name: test -race
+        run: make test-race
+
+  # Process groups, terminals and paths behave otherwise on macOS, the other
+  # system agentkit is tested on.
+  macos:
+    name: test on macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+      - name: install tmux
+        run: |
+          brew install tmux
+          tmux -V
+      - name: test
+        run: make test
