@@ -34,7 +34,8 @@ jobs:
       - name: test
         run: make test
 
-      # vet compiles the tests too: a call one system lacks breaks here.
+      # The tests run on Linux only; on macOS they are run by hand before a
+      # release. vet compiles the tests too: a call one system lacks breaks here.
       - name: vet for other systems
         run: |
           GOOS=darwin go vet ./...
@@ -45,20 +46,3 @@ jobs:
       # the exit. The race detector reads that code the way production runs it.
       - name: test -race
         run: make test-race
-
-  # Process groups, terminals and paths behave otherwise on macOS, the other
-  # system agentkit is tested on.
-  macos:
-    name: test on macOS
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.27.x'
-      - name: install tmux
-        run: |
-          brew install tmux
-          tmux -V
-      - name: test
-        run: make test

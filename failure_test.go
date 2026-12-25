@@ -223,6 +223,15 @@ func TestNewFailureKinds(t *testing.T) {
 		{"insufficient_balance_error", 0, Billing}, // DeepSeek; its 402 says it too
 		{"rate_limit_exceeded", 429, RateLimit},
 		{"context_length_exceeded", 400, ContextOverflow},
+		{"invalid_request_error", 0, BadRequest},
+		{"invalid_request_error", 200, BadRequest}, // an error in a stream that began well
+		{"invalid_request_error", 400, BadRequest},
+		{"invalid_request_error", 401, Auth},
+		{"invalid_request_error", 402, Billing},
+		{"invalid_request_error", 429, RateLimit},
+		{"invalid_request_error", 502, Server},
+		{"model_not_found", 404, BadRequest},
+		{"model_not_found", 403, Auth},
 		{"a kind nobody knows", 0, Other},
 		{"a kind nobody knows", 503, Server},
 		{"", 402, Billing},
@@ -239,6 +248,20 @@ func TestNewFailureKinds(t *testing.T) {
 		f := NewFailure("", "invalid_request_error", 400,
 			"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.")
 		assert.Equal(t, Billing, f.Reason)
+	})
+
+	t.Run("an empty balance under another word", func(t *testing.T) {
+		for _, kind := range []string{"api_error", "overloaded_error", "permission_error", "rate_limit_error"} {
+			f := NewFailure("", kind, 0, "Your credit balance is too low to access the Anthropic API.")
+			assert.Equal(t, Billing, f.Reason, kind)
+			assert.False(t, f.IsTransient(), kind)
+		}
+	})
+
+	t.Run("a status in the text does not outweigh the kind", func(t *testing.T) {
+		f := NewFailure("", "invalid_request_error", 0, "the image could not be loaded: HTTP 502")
+		assert.Equal(t, BadRequest, f.Reason)
+		assert.Equal(t, 502, f.Status)
 	})
 
 	t.Run("an opencode quota with a subscription's words", func(t *testing.T) {
@@ -265,6 +288,17 @@ func TestNewFailureKinds(t *testing.T) {
 		f = FailureFromClaude(claude.APIError{Kind: "unknown", Message: "Rate limit reached"})
 		assert.Equal(t, RateLimit, f.Reason, "by the text: Claude Code could not name it")
 		assert.Empty(t, f.Kind)
+	})
+
+	t.Run("Claude Code behind a gateway that calls every error an invalid request", func(t *testing.T) {
+		// As 2.1.358 told of a stand-in that answered so, 2026-12-25.
+		f := FailureFromClaude(claude.APIError{Kind: "rate_limit", Type: "invalid_request_error", Status: 429,
+			Message: "API Error: Request rejected (429) · upstream refused"})
+		assert.Equal(t, RateLimit, f.Reason)
+		assert.Equal(t, "invalid_request_error", f.Kind, "the word is kept")
+		f = FailureFromClaude(claude.APIError{Kind: "server_error", Type: "invalid_request_error", Status: 502,
+			Message: "API Error: 502 upstream refused. This is a server-side issue, usually temporary — try again in a moment."})
+		assert.Equal(t, Server, f.Reason)
 	})
 
 	t.Run("the last status in the text wins", func(t *testing.T) {

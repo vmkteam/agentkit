@@ -53,7 +53,8 @@ type Failure struct { //nolint:errname // the spec's name: a value with a reason
 // that a loop of your own called — the kinds of the Anthropic and OpenAI APIs
 // are known too.
 //
-// The structured signals come first: the kind, then the status, then the text.
+// The structured signals come first: the kind — but for the words for a bad
+// request, which say less than the status —, then the status, then the text.
 // Text is the last resort and is matched by narrow phrases, because the same
 // status means different things: a used-up subscription often comes as a 429,
 // an empty balance as a 400 or a 429, and a 429 with "Quota exceeded for quota
@@ -64,11 +65,18 @@ func NewFailure(h Harness, kind string, status int, message string) *Failure {
 
 func newFailure(h Harness, kind string, status int, message string, now time.Time) *Failure {
 	text := strings.ToLower(message)
-	if status == 0 {
+	word := kind
+	switch {
+	case status == 0:
 		status = statusIn(text)
+	case kinds[kind] == BadRequest && statusReason(status) != "":
+		// A gateway calls whatever it refuses an invalid request, under a 429
+		// or a 502 too, and OpenAI a model the key has no access to not found,
+		// under a 403: the status of the answer says more.
+		word = ""
 	}
 	f := &Failure{
-		Reason:  classify(kind, status, text),
+		Reason:  classify(word, status, text),
 		Harness: h,
 		Kind:    kind,
 		Status:  status,
@@ -288,7 +296,8 @@ func classify(kind string, status int, text string) Reason {
 // refine corrects a reason given by a kind or a status where the source uses
 // one word for several things: an empty balance comes as a 400, a 429 or a
 // usage limit, a used-up subscription as a rate limit, the safety filter and
-// an overflowing context as a bad request.
+// an overflowing context as a bad request. An empty balance is one under any
+// other word too: to repeat the request would not help.
 func refine(r Reason, text string) Reason {
 	switch r {
 	case Billing:
@@ -310,7 +319,11 @@ func refine(r Reason, text string) Reason {
 		case r == BadRequest && containsAny(text, refusalPhrases):
 			return Refusal
 		}
-	case Auth, Overloaded, Server, ContextOverflow, Refusal, Cancelled, Timeout, Other:
+	case Auth, Overloaded, Server:
+		if containsAny(text, billingPhrases) {
+			return Billing
+		}
+	case ContextOverflow, Refusal, Cancelled, Timeout, Other:
 	}
 
 	return r
