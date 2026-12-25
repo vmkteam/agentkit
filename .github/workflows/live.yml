@@ -56,7 +56,7 @@ jobs:
           HARNESS: ${{ inputs.harness }}
           VERSION: ${{ inputs.version }}
         run: |
-          declare -A npm=([claude]=@anthropic-ai/claude-code [codex]=@openai/codex [opencode]=opencode-ai)
+          declare -A npm=([claude]=@anthropic-ai/claude-code [codex]=@openai/codex [opencode]=@opencode/cli) # opencode-ai is opencode 1
           if [ "$HARNESS" = all ]; then
             if [ "$VERSION" != latest ]; then
               echo "::error::a version number needs one harness: the three are versioned apart"
